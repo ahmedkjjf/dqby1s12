@@ -1,0 +1,12 @@
+{
+  "name": "Remix OmeTV Pro - فيديو عشوائي وذكاء اصطناعي",
+  "description": "منصة محادثات فيديو وبث مباشر عشوائي فائقة التطور مع ميزات الذكاء الاصطناعي، خريطة تفاعلية، ألعاب ومطابقة اهتمامات.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone",
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
