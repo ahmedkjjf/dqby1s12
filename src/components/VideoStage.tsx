@@ -28,6 +28,7 @@ import { antiRecordingManager } from '../utils/antiRecordingShield';
 
 interface VideoStageProps {
   localStream: MediaStream | null;
+  remoteStream?: MediaStream | null;
   cameraActive: boolean;
   micActive: boolean;
   onToggleCamera: () => void;
@@ -52,10 +53,16 @@ interface VideoStageProps {
   onOpenGames: () => void;
   onOpenSettings?: () => void;
   onlineCount?: number;
+  isServerConnected?: boolean;
+  queuePosition?: number;
+  directRoomCode?: string | null;
+  onCreateDirectRoom?: () => void;
+  onJoinDirectRoom?: (code: string) => void;
 }
 
 export const VideoStage: React.FC<VideoStageProps> = ({
   localStream,
+  remoteStream,
   cameraActive,
   micActive,
   onToggleCamera,
@@ -79,13 +86,22 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   onOpenReport,
   onOpenGames,
   onOpenSettings,
-  onlineCount = 184221,
+  onlineCount = 1,
+  isServerConnected = true,
+  queuePosition = 0,
+  directRoomCode,
+  onCreateDirectRoom,
+  onJoinDirectRoom,
 }) => {
   const localVideoRef = useRef<HTMLVideoElement>(null);
+  const remoteVideoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [showFilterMenu, setShowFilterMenu] = useState(false);
   const [partnerTalking, setPartnerTalking] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showDirectRoomInput, setShowDirectRoomInput] = useState(false);
+  const [inputRoomCode, setInputRoomCode] = useState('');
+  const [copiedCode, setCopiedCode] = useState(false);
 
   // Anti-Recording & Screenshot Shield State
   const [isScreenBlocked, setIsScreenBlocked] = useState(false);
@@ -140,9 +156,16 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     }
   }, [localStream, cameraActive]);
 
-  // Simulate partner subtle head movements and speech activity
+  // Attach remote WebRTC stream to partner video element
   useEffect(() => {
-    if (!isConnected || !currentPartner) {
+    if (remoteVideoRef.current && remoteStream) {
+      remoteVideoRef.current.srcObject = remoteStream;
+    }
+  }, [remoteStream, isConnected]);
+
+  // Simulate partner subtle head movements if fallback
+  useEffect(() => {
+    if (!isConnected || !currentPartner || remoteStream) {
       setPartnerTalking(false);
       return;
     }
@@ -150,7 +173,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
       setPartnerTalking(Math.random() > 0.45);
     }, 1200);
     return () => clearInterval(interval);
-  }, [isConnected, currentPartner]);
+  }, [isConnected, currentPartner, remoteStream]);
 
   // Toggle browser fullscreen
   const toggleFullscreen = () => {
@@ -281,14 +304,96 @@ export const VideoStage: React.FC<VideoStageProps> = ({
 
         {/* State 2: SEARCHING / CONNECTING */}
         {isSearching && (
-          <div className="absolute inset-0 bg-[#0f1013] flex flex-col items-center justify-center gap-4 z-20">
+          <div className="absolute inset-0 bg-[#0f1013] flex flex-col items-center justify-center gap-4 z-20 p-6 text-center">
             <div className="relative flex items-center justify-center">
               <div className="w-24 h-24 rounded-full border-4 border-[#22c55e]/20 border-t-[#22c55e] animate-spin" />
               <RotateCw className="w-8 h-8 text-[#22c55e] absolute animate-spin-slow" />
             </div>
-            <div className="text-center">
-              <p className="text-base font-bold text-white tracking-wide">Looking for someone...</p>
-              <p className="text-xs text-gray-400 mt-1">جاري البحث عن شريك محادثة 🔍</p>
+            <div>
+              <p className="text-base font-bold text-white tracking-wide">Looking for real partner...</p>
+              <p className="text-xs text-gray-400 mt-1">جاري البحث عن شريك حقيقي عبر السيرفر 📡</p>
+            </div>
+
+            {/* Real Server Status Badge */}
+            <div className="bg-black/60 border border-white/10 rounded-xl px-4 py-2 flex flex-col gap-1 max-w-xs text-xs text-gray-300 shadow-inner">
+              <div className="flex items-center justify-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
+                <span className="font-semibold text-white">متصل بسيرفر WebSockets الحقيقي</span>
+              </div>
+              <p className="text-[11px] text-gray-400">
+                {queuePosition > 0 ? `أنت في قائمة الانتظار (دورك: ${queuePosition})` : 'بانتظار دخول شريك آخر...'}
+              </p>
+            </div>
+
+            {/* Direct Room Code / Link Quick Connect */}
+            <div className="mt-1 flex flex-col items-center gap-2">
+              {!directRoomCode && !showDirectRoomInput && (
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    onClick={onCreateDirectRoom}
+                    className="px-3 py-1.5 rounded-lg bg-[#f15a24]/20 hover:bg-[#f15a24]/30 border border-[#f15a24]/40 text-[#f15a24] text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>إنشاء كود غرفة للربط بجهاز آخر 📱</span>
+                  </button>
+
+                  <button
+                    onClick={() => setShowDirectRoomInput(true)}
+                    className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-gray-300 text-xs font-medium transition-all cursor-pointer"
+                  >
+                    إدخال كود غرفة
+                  </button>
+                </div>
+              )}
+
+              {directRoomCode && (
+                <div className="bg-[#f15a24]/10 border border-[#f15a24]/40 rounded-xl p-3 flex flex-col items-center gap-2 animate-fade-in">
+                  <p className="text-xs text-orange-300 font-bold">كود الغرفة المباشر الخاص بك:</p>
+                  <div className="flex items-center gap-2 bg-black/80 px-4 py-1.5 rounded-lg border border-[#f15a24]">
+                    <span className="text-xl font-mono font-bold tracking-widest text-[#f15a24]">{directRoomCode}</span>
+                    <button
+                      onClick={() => {
+                        navigator.clipboard?.writeText?.(directRoomCode);
+                        setCopiedCode(true);
+                        setTimeout(() => setCopiedCode(false), 2000);
+                      }}
+                      className="text-xs text-gray-300 hover:text-white px-2 py-1 bg-white/10 rounded"
+                    >
+                      {copiedCode ? 'تم النسخ ✅' : 'نسخ'}
+                    </button>
+                  </div>
+                  <p className="text-[10px] text-gray-400">افتح الموقع من جوالك أو شبكة أخرى وأدخل هذا الكود للاتصال الفوري!</p>
+                </div>
+              )}
+
+              {showDirectRoomInput && !directRoomCode && (
+                <div className="flex items-center gap-2 bg-black/80 p-2 rounded-xl border border-white/20">
+                  <input
+                    type="text"
+                    placeholder="أدخل كود الغرفة (6 أرقام)"
+                    value={inputRoomCode}
+                    onChange={(e) => setInputRoomCode(e.target.value)}
+                    maxLength={6}
+                    className="bg-transparent text-white font-mono text-center px-2 py-1 text-xs outline-none w-36"
+                  />
+                  <button
+                    onClick={() => {
+                      if (inputRoomCode.trim() && onJoinDirectRoom) {
+                        onJoinDirectRoom(inputRoomCode.trim());
+                      }
+                    }}
+                    className="px-3 py-1 bg-[#22c55e] text-white text-xs font-bold rounded-lg hover:brightness-110"
+                  >
+                    اتصال
+                  </button>
+                  <button
+                    onClick={() => setShowDirectRoomInput(false)}
+                    className="text-gray-400 text-xs px-1"
+                  >
+                    إلغاء
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -302,14 +407,23 @@ export const VideoStage: React.FC<VideoStageProps> = ({
                 matchMode === 'anonymous' && !isAnonymousRevealed ? 'blur-2xl scale-110' : ''
               }`}
             >
-              <img
-                src={currentPartner.avatar}
-                alt={currentPartner.name}
-                className={`w-full h-full object-cover transition-transform duration-500 ${
-                  partnerTalking ? 'scale-105' : 'scale-100'
-                }`}
-                referrerPolicy="no-referrer"
-              />
+              {remoteStream ? (
+                <video
+                  ref={remoteVideoRef}
+                  autoPlay
+                  playsInline
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <img
+                  src={currentPartner.avatar}
+                  alt={currentPartner.name}
+                  className={`w-full h-full object-cover transition-transform duration-500 ${
+                    partnerTalking ? 'scale-105' : 'scale-100'
+                  }`}
+                  referrerPolicy="no-referrer"
+                />
+              )}
               <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/40 pointer-events-none" />
             </div>
 

@@ -28,6 +28,7 @@ import { DAILY_MISSIONS_INITIAL } from './data/missions';
 import { INITIAL_BROADCAST } from './data/adminMockData';
 import { isCurrentAdminAuthenticated } from './utils/adminAuth';
 import { SoundEngine, AmbientMusic } from './utils/audio';
+import { realtimeClient } from './utils/realtimeClient';
 import {
   CountryInfo,
   Gender,
@@ -48,6 +49,10 @@ export const App: React.FC = () => {
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
   const [isSearching, setIsSearching] = useState<boolean>(false);
   const [currentPartner, setCurrentPartner] = useState<PartnerUser | null>(null);
+  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [queuePosition, setQueuePosition] = useState<number>(0);
+  const [isServerConnected, setIsServerConnected] = useState<boolean>(false);
+  const [directRoomCode, setDirectRoomCode] = useState<string | null>(null);
   const [activePartnerIndex, setActivePartnerIndex] = useState<number>(0);
   const [currentMode, setCurrentMode] = useState<MatchMode>('classic');
   const [onlineCount, setOnlineCount] = useState<number>(1);

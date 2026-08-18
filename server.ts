@@ -1,8 +1,10 @@
 import express from "express";
+import http from "http";
 import path from "path";
 import { createServer as createViteServer } from "vite";
 import dotenv from "dotenv";
 import { GoogleGenAI } from "@google/genai";
+import { setupRealtimeWebSocketServer } from "./server/websocketMatchmaker";
 
 dotenv.config();
 
@@ -467,8 +469,13 @@ Respond as your persona naturally.`;
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(`🚀 OmeTV Pro Server running on http://0.0.0.0:${PORT}`);
+  const httpServer = http.createServer(app);
+  
+  // Attach Real-Time WebSocket Matchmaker & WebRTC Signaling
+  setupRealtimeWebSocketServer(httpServer);
+
+  httpServer.listen(PORT, "0.0.0.0", () => {
+    console.log(`🚀 OmeTV Pro Real Server & WebSockets running on http://0.0.0.0:${PORT}`);
   });
 }
 
