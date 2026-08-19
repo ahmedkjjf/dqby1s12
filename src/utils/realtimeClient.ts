@@ -23,8 +23,10 @@ const ICE_SERVERS: RTCConfiguration = {
     { urls: 'stun:stun2.l.google.com:19302' },
     { urls: 'stun:stun3.l.google.com:19302' },
     { urls: 'stun:stun4.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
     { urls: 'stun:global.stun.twilio.com:3478' },
   ],
+  iceCandidatePoolSize: 10,
 };
 
 class RealtimeWebRTCClient {
@@ -36,6 +38,7 @@ class RealtimeWebRTCClient {
   private isConnecting: boolean = false;
   private pendingCandidates: RTCIceCandidateInit[] = [];
   private currentPartner: PartnerUser | null = null;
+  private pingInterval: any = null;
 
   public init(callbacks: RealtimeCallbacks, localStream: MediaStream | null) {
     this.callbacks = callbacks;
@@ -46,7 +49,6 @@ class RealtimeWebRTCClient {
   public updateLocalStream(stream: MediaStream | null) {
     this.localStream = stream;
     if (this.peerConnection && stream) {
-      // Update senders
       const senders = this.peerConnection.getSenders();
       stream.getTracks().forEach((track) => {
         const sender = senders.find((s) => s.track && s.track.kind === track.kind);
@@ -70,13 +72,19 @@ class RealtimeWebRTCClient {
     this.isConnecting = true;
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const host = window.location.host;
-    const wsUrl = `${protocol}//${host}`;
+    const wsUrl = `${protocol}//${host}/ws`;
 
     try {
       this.ws = new WebSocket(wsUrl);
 
       this.ws.onopen = () => {
         this.isConnecting = false;
+        console.log('[WebRTC Client] ✅ Connected to Realtime WebSocket Server:', wsUrl);
+        // Start ping heartbeat
+        clearInterval(this.pingInterval);
+        this.pingInterval = setInterval(() => {
+          this.sendWS({ type: 'ping' });
+        }, 10000);
       };
 
       this.ws.onmessage = (event) => {
@@ -90,13 +98,14 @@ class RealtimeWebRTCClient {
 
       this.ws.onclose = () => {
         this.isConnecting = false;
+        clearInterval(this.pingInterval);
         this.callbacks?.onDisconnectedFromServer();
-        // Reconnect after 3 seconds
+        // Reconnect after 2 seconds
         setTimeout(() => {
           if (!this.ws || this.ws.readyState === WebSocket.CLOSED) {
             this.connectWebSocket();
           }
-        }, 3000);
+        }, 2000);
       };
 
       this.ws.onerror = (err) => {
