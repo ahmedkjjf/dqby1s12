@@ -34,7 +34,7 @@ export interface ClientConnection {
 }
 
 export function setupRealtimeWebSocketServer(httpServer: HttpServer) {
-  const wss = new WebSocketServer({ server: httpServer });
+  const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
 
   const clients = new Map<string, ClientConnection>();
   const waitingQueue: string[] = []; // userIds in queue
@@ -89,6 +89,8 @@ export function setupRealtimeWebSocketServer(httpServer: HttpServer) {
     clientB.roomId = roomId;
     clientB.partnerId = userAId;
 
+    console.log(`[Matchmaker] 🤝 Paired Real User A (${userAId}) with Real User B (${userBId}) in Room (${roomId})`);
+
     // Send match_found to both
     // Client A is initiator (creates WebRTC offer), Client B receives offer & sends answer
     clientA.ws.send(JSON.stringify({
@@ -97,6 +99,7 @@ export function setupRealtimeWebSocketServer(httpServer: HttpServer) {
       initiator: true,
       partner: {
         ...clientB.profile,
+        id: userBId,
         isRealPeer: true,
         videoType: 'stream',
       },
@@ -108,6 +111,7 @@ export function setupRealtimeWebSocketServer(httpServer: HttpServer) {
       initiator: false,
       partner: {
         ...clientA.profile,
+        id: userAId,
         isRealPeer: true,
         videoType: 'stream',
       },
@@ -134,7 +138,7 @@ export function setupRealtimeWebSocketServer(httpServer: HttpServer) {
         continue;
       }
 
-      // Filter check (gender, country, interest mode if specified)
+      // Filter check (gender, country)
       const genderMatchA = requester.targetGender === 'all' || requester.targetGender === candidate.profile.gender;
       const genderMatchB = candidate.targetGender === 'all' || candidate.targetGender === requester.profile.gender;
 
@@ -147,7 +151,7 @@ export function setupRealtimeWebSocketServer(httpServer: HttpServer) {
       }
     }
 
-    // If no exact filter match, match with any available waiting user to avoid infinite waiting
+    // If no exact filter match, match with any available waiting user to connect real people instantly
     if (!matchedUserId && waitingQueue.length > 0) {
       for (const waitingId of waitingQueue) {
         if (waitingId !== requestingUserId) {
@@ -161,11 +165,12 @@ export function setupRealtimeWebSocketServer(httpServer: HttpServer) {
     }
 
     if (matchedUserId) {
-      pairTwoUsers(requestingUserId, matchedUserId);
+      pairTwoUsers(matchedUserId, requestingUserId);
     } else {
       // Put in queue and notify
       requester.state = 'waiting';
       waitingQueue.push(requestingUserId);
+      console.log(`[Matchmaker] ⏳ User (${requestingUserId}) added to waiting queue. Queue length: ${waitingQueue.length}`);
       requester.ws.send(JSON.stringify({
         type: 'waiting_in_queue',
         position: waitingQueue.length,
@@ -204,7 +209,9 @@ export function setupRealtimeWebSocketServer(httpServer: HttpServer) {
   }
 
   wss.on('connection', (ws: WebSocket, req) => {
-    let currentUserId = `user_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    // Generate a strictly unique ID per socket connection
+    const currentUserId = `peer_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 8)}`;
+    console.log(`[Matchmaker] ⚡ New WebSocket Connection: ${currentUserId} from ${req.socket.remoteAddress}`);
 
     // Default Profile
     const defaultProfile: UserMatchProfile = {
@@ -215,7 +222,7 @@ export function setupRealtimeWebSocketServer(httpServer: HttpServer) {
       country: 'المملكة العربية السعودية 🇸🇦',
       countryCode: 'SA',
       city: 'الرياض',
-      age: 22,
+      age: 24,
       bio: 'متصل عبر خادم OmeTV الحقيقي 📡',
       interests: ['ألعاب', 'تعارف'],
       level: 1,
@@ -265,21 +272,19 @@ export function setupRealtimeWebSocketServer(httpServer: HttpServer) {
               client.profile = {
                 ...client.profile,
                 ...msg.profile,
-                id: client.userId,
+                id: client.userId, // ALWAYS keep unique socket userId
               };
-            }
-            if (msg.userId && msg.userId !== client.userId) {
-              clients.delete(client.userId);
-              client.userId = msg.userId;
-              client.profile.id = msg.userId;
-              clients.set(msg.userId, client);
             }
             break;
           }
 
           case 'find_match': {
             if (msg.profile) {
-              client.profile = { ...client.profile, ...msg.profile, id: client.userId };
+              client.profile = { 
+                ...client.profile, 
+                ...msg.profile, 
+                id: client.userId // ALWAYS keep unique socket userId
+              };
             }
             client.matchMode = msg.matchMode || 'classic';
             client.targetGender = msg.targetGender || 'all';
@@ -406,6 +411,7 @@ export function setupRealtimeWebSocketServer(httpServer: HttpServer) {
     });
 
     ws.on('close', () => {
+      console.log(`[Matchmaker] 🔌 WebSocket Disconnected: ${client.userId}`);
       handleEndOrSkip(client.userId, false);
       removeFromQueue(client.userId);
       if (client.directRoomCode) {
