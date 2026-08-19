@@ -218,8 +218,11 @@ export const App: React.FC = () => {
   useEffect(() => {
     realtimeClient.init(
       {
-        onConnectedToServer: () => {
+        onConnectedToServer: (assignedUserId) => {
           setIsServerConnected(true);
+          if (assignedUserId) {
+            setUserProfile((prev) => ({ ...prev, id: assignedUserId }));
+          }
         },
         onDisconnectedFromServer: () => {
           setIsServerConnected(false);
