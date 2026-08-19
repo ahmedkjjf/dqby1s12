@@ -23,7 +23,6 @@ import { AdminDiscordAuthModal } from './components/AdminDiscordAuthModal';
 
 // Data & Utilities
 import { COUNTRIES } from './data/countries';
-import { MOCK_PARTNERS } from './data/mockUsers';
 import { DAILY_MISSIONS_INITIAL } from './data/missions';
 import { INITIAL_BROADCAST } from './data/adminMockData';
 import { isCurrentAdminAuthenticated } from './utils/adminAuth';
@@ -215,6 +214,94 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  // Realtime WebRTC Client Initialization
+  useEffect(() => {
+    realtimeClient.init(
+      {
+        onConnectedToServer: () => {
+          setIsServerConnected(true);
+        },
+        onDisconnectedFromServer: () => {
+          setIsServerConnected(false);
+        },
+        onWaitingInQueue: (position) => {
+          setIsSearching(true);
+          setQueuePosition(position);
+          setCurrentPartner(null);
+          setRemoteStream(null);
+        },
+        onMatchFound: (partner) => {
+          setIsSearching(false);
+          setCurrentPartner(partner);
+          setDirectRoomCode(null);
+          playSound(SoundEngine.playMatchFound);
+          setMessages([]);
+          if (partner.countryCode && !userProfile.visitedCountries.includes(partner.countryCode)) {
+            setUserProfile((prev) => ({
+              ...prev,
+              visitedCountries: [...prev.visitedCountries, partner.countryCode],
+            }));
+          }
+          progressMission('m1', 1);
+          progressMission('m2', 1);
+        },
+        onRemoteStream: (stream) => {
+          setRemoteStream(stream);
+        },
+        onChatMessage: (msg) => {
+          const chatMsg: ChatMessage = {
+            id: Date.now().toString(),
+            senderId: msg.from,
+            senderName: currentPartner ? currentPartner.name : 'الشريك',
+            text: msg.text,
+            gift: msg.gift,
+            timestamp: msg.timestamp,
+          };
+          setMessages((prev) => [...prev, chatMsg]);
+          playSound(SoundEngine.playMessagePop);
+        },
+        onReaction: (emoji) => {
+          const id = Date.now().toString() + Math.random().toString();
+          const x = Math.floor(Math.random() * 60) + 20;
+          setFloatingReactions((prev) => [...prev, { id, emoji, x }]);
+          setTimeout(() => {
+            setFloatingReactions((prev) => prev.filter((r) => r.id !== id));
+          }, 2000);
+        },
+        onGameAction: () => {},
+        onPartnerSkipped: () => {
+          setCurrentPartner(null);
+          setRemoteStream(null);
+          setIsSearching(true);
+          playSound(SoundEngine.playWhoosh);
+          realtimeClient.searchMatch(userProfile, currentMode, selectedGender, selectedCountry.code);
+        },
+        onPartnerDisconnected: () => {
+          setCurrentPartner(null);
+          setRemoteStream(null);
+          setIsSearching(true);
+          realtimeClient.searchMatch(userProfile, currentMode, selectedGender, selectedCountry.code);
+        },
+        onServerStats: (stats) => {
+          setOnlineCount(stats.onlineCount);
+        },
+        onDirectRoomCreated: (code) => {
+          setDirectRoomCode(code);
+        },
+        onDirectRoomError: (err) => {
+          alert(err);
+        },
+      },
+      localStream
+    );
+  }, []);
+
+  useEffect(() => {
+    if (localStream) {
+      realtimeClient.updateLocalStream(localStream);
+    }
+  }, [localStream]);
+
   // Call timer interval
   useEffect(() => {
     let interval: any = null;
@@ -245,77 +332,20 @@ export const App: React.FC = () => {
     }
   };
 
-  // Connect / Match Flow
-  const performMatch = (overrideCountry?: CountryInfo) => {
-    playSound(SoundEngine.playWhoosh);
-    setIsSearching(true);
-    setCurrentPartner(null);
-    setMessages([]);
-    setIsAnonymousRevealed(false);
-
-    const targetCountry = overrideCountry || selectedCountry;
-
-    // Filter available mock partners by country/gender if specified
-    let pool = MOCK_PARTNERS.filter((p) => {
-      if (targetCountry.code !== 'ALL' && p.countryCode !== targetCountry.code) {
-        return false;
-      }
-      if (selectedGender !== 'all' && p.gender !== selectedGender) {
-        return false;
-      }
-      return true;
-    });
-
-    if (pool.length === 0) pool = MOCK_PARTNERS; // Fallback
-
-    const nextIndex = (activePartnerIndex + 1) % pool.length;
-    setActivePartnerIndex(nextIndex);
-    const selected = pool[nextIndex];
-
-    // Simulated network search delay (550ms - 800ms)
-    setTimeout(() => {
-      setCurrentPartner(selected);
-      setIsSearching(false);
-      playSound(SoundEngine.playMatchFound);
-
-      // Initial greeting message from partner
-      setTimeout(() => {
-        const welcomeMsg: ChatMessage = {
-          id: Date.now().toString(),
-          senderId: selected.id,
-          senderName: selected.name,
-          text: `هلا والله! أنا ${selected.name} من ${selected.country} 🇸🇦`,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        };
-        setMessages([welcomeMsg]);
-        fetchSmartReplies(welcomeMsg.text);
-      }, 700);
-
-      // Add to visited countries if new
-      if (!userProfile.visitedCountries.includes(selected.countryCode)) {
-        setUserProfile((prev) => ({
-          ...prev,
-          visitedCountries: [...prev.visitedCountries, selected.countryCode],
-        }));
-      }
-
-      // Progress daily mission
-      progressMission('m1', 1);
-      progressMission('m2', 1);
-    }, 750);
-  };
-
   // Start button action
   const handleStart = () => {
     playSound(SoundEngine.playClick);
     setIsStreaming(true);
-    performMatch();
+    setIsSearching(true);
+    setCurrentPartner(null);
+    setRemoteStream(null);
+    setDirectRoomCode(null);
+    realtimeClient.searchMatch(userProfile, currentMode, selectedGender, selectedCountry.code);
   };
 
   // Next button action
   const handleNext = () => {
     if (currentPartner && callDurationSeconds > 3) {
-      // Record in history
       const newHist: MatchHistoryItem = {
         id: Date.now().toString(),
         partnerId: currentPartner.id,
@@ -332,7 +362,13 @@ export const App: React.FC = () => {
       setHistory((prev) => [newHist, ...prev.slice(0, 30)]);
     }
 
-    performMatch();
+    playSound(SoundEngine.playWhoosh);
+    setIsSearching(true);
+    setCurrentPartner(null);
+    setRemoteStream(null);
+    setDirectRoomCode(null);
+    realtimeClient.skip();
+    realtimeClient.searchMatch(userProfile, currentMode, selectedGender, selectedCountry.code);
   };
 
   // Stop button action
@@ -344,16 +380,19 @@ export const App: React.FC = () => {
     setIsStreaming(false);
     setIsSearching(false);
     setCurrentPartner(null);
+    setRemoteStream(null);
+    setDirectRoomCode(null);
+    realtimeClient.stopSearch();
   };
 
-  // Smart Next (AI-driven similar partner matching)
+  // Smart Next
   const handleSmartNext = () => {
     setIsSmartNextLoading(true);
     playSound(SoundEngine.playClick);
     setTimeout(() => {
       setIsSmartNextLoading(false);
       handleNext();
-    }, 600);
+    }, 400);
   };
 
   // Trigger AI Icebreaker (كاسر الصمت)
@@ -394,7 +433,7 @@ export const App: React.FC = () => {
   };
 
   // Send message
-  const handleSendMessage = async (text: string) => {
+  const handleSendMessage = (text: string) => {
     playSound(SoundEngine.playClick);
     const newMsg: ChatMessage = {
       id: Date.now().toString(),
@@ -405,73 +444,7 @@ export const App: React.FC = () => {
     };
 
     setMessages((prev) => [...prev, newMsg]);
-
-    // Translate if requested
-    if (autoTranslate && currentPartner) {
-      try {
-        const res = await fetch('/api/gemini/translate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text, targetLang: 'en' }),
-        });
-        const data = await res.json();
-        if (data.translatedText) {
-          setMessages((prev) =>
-            prev.map((m) => (m.id === newMsg.id ? { ...m, translatedText: data.translatedText } : m))
-          );
-        }
-      } catch (err) {}
-    }
-
-    // Simulate partner response with AI persona
-    if (currentPartner) {
-      setTimeout(async () => {
-        try {
-          const res = await fetch('/api/gemini/persona-chat', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              persona: {
-                name: currentPartner.name,
-                country: currentPartner.country,
-                interests: currentPartner.interests,
-                age: currentPartner.age,
-                bio: currentPartner.bio,
-              },
-              userMessage: text,
-              messageHistory: messages.map((m) => ({
-                sender: m.senderName,
-                text: m.text,
-              })),
-              language: currentLang,
-            }),
-          });
-          const data = await res.json();
-          const replyText = data.reply || 'صحيح، اتفق معك تماماً! 👏';
-
-          const partnerReply: ChatMessage = {
-            id: Date.now().toString(),
-            senderId: currentPartner.id,
-            senderName: currentPartner.name,
-            text: replyText,
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          };
-
-          setMessages((prev) => [...prev, partnerReply]);
-          playSound(SoundEngine.playMessagePop);
-          fetchSmartReplies(replyText);
-        } catch (e) {
-          const fallbackReply: ChatMessage = {
-            id: Date.now().toString(),
-            senderId: currentPartner.id,
-            senderName: currentPartner.name,
-            text: 'تسلم والله، تشرفت بالحديث معك! 😊',
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          };
-          setMessages((prev) => [...prev, fallbackReply]);
-        }
-      }, 1300);
-    }
+    realtimeClient.sendChatMessage(text);
   };
 
   // Send Gift
@@ -488,6 +461,7 @@ export const App: React.FC = () => {
     setMessages((prev) => [...prev, giftMsg]);
     rewardXp(gift.xpValue);
     progressMission('m3', 1);
+    realtimeClient.sendChatMessage('', gift);
   };
 
   // Like / Heart Partner
@@ -518,6 +492,7 @@ export const App: React.FC = () => {
     }
 
     rewardXp(30);
+    realtimeClient.sendReaction('❤️');
   };
 
   // Floating Emoji Reaction
@@ -529,6 +504,7 @@ export const App: React.FC = () => {
     setTimeout(() => {
       setFloatingReactions((prev) => prev.filter((r) => r.id !== id));
     }, 2000);
+    realtimeClient.sendReaction(emoji);
   };
 
   // Gamification XP Rewards & Level up
@@ -609,7 +585,13 @@ export const App: React.FC = () => {
         onSelectMode={(mode) => {
           setCurrentMode(mode);
           if (mode === 'ai_match') setIsAiMatchActive(true);
-          if (isStreaming) performMatch();
+          if (isStreaming) {
+            setIsSearching(true);
+            setCurrentPartner(null);
+            setRemoteStream(null);
+            realtimeClient.skip();
+            realtimeClient.searchMatch(userProfile, mode, selectedGender, selectedCountry.code);
+          }
         }}
         onOpenMap={() => setIsWorldMapOpen(true)}
         onOpenProfile={() => setIsProfileModalOpen(true)}
@@ -671,13 +653,14 @@ export const App: React.FC = () => {
         {/* Top Split Stage: Left Stranger/TV + Right Local Webcam */}
         <VideoStage
           localStream={localStream}
+          remoteStream={remoteStream}
           cameraActive={isCameraOn}
           micActive={isMicOn}
           onToggleCamera={() => setIsCameraOn(!isCameraOn)}
           onToggleMic={() => setIsMicOn(!isMicOn)}
           currentPartner={currentPartner}
           isSearching={isSearching}
-          isConnected={isStreaming && !isSearching}
+          isConnected={isStreaming && !isSearching && !!currentPartner}
           activeFilter={activeVideoFilter}
           onChangeFilter={(f) => setActiveVideoFilter(f)}
           volume={volume}
@@ -695,6 +678,17 @@ export const App: React.FC = () => {
           onOpenGames={() => setIsMiniGamesOpen(true)}
           onOpenSettings={() => setIsSettingsModalOpen(true)}
           onlineCount={onlineCount}
+          isServerConnected={isServerConnected}
+          queuePosition={queuePosition}
+          directRoomCode={directRoomCode}
+          onCreateDirectRoom={() => {
+            realtimeClient.createDirectRoom();
+          }}
+          onJoinDirectRoom={(code) => {
+            setIsStreaming(true);
+            setIsSearching(true);
+            realtimeClient.joinDirectRoom(code);
+          }}
         />
 
         {/* Bottom Row: Left 50% Control Bar (4 Tactile Buttons), Right 50% Chat Panel (White OmeTV Card) */}
@@ -746,7 +740,13 @@ export const App: React.FC = () => {
         selectedCountry={selectedCountry}
         onSelectCountry={(c) => {
           setSelectedCountry(c);
-          if (isStreaming) performMatch(c);
+          if (isStreaming) {
+            setIsSearching(true);
+            setCurrentPartner(null);
+            setRemoteStream(null);
+            realtimeClient.skip();
+            realtimeClient.searchMatch(userProfile, currentMode, selectedGender, c.code);
+          }
         }}
       />
 
@@ -756,7 +756,13 @@ export const App: React.FC = () => {
         selectedCountry={selectedCountry}
         onSelectCountry={(c) => {
           setSelectedCountry(c);
-          if (isStreaming) performMatch(c);
+          if (isStreaming) {
+            setIsSearching(true);
+            setCurrentPartner(null);
+            setRemoteStream(null);
+            realtimeClient.skip();
+            realtimeClient.searchMatch(userProfile, currentMode, selectedGender, c.code);
+          }
         }}
       />
 
